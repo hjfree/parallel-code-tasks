@@ -2,7 +2,7 @@
 
 这份手册适合第一次接触 Git worktree，想让 Codex、ZCode、OpenCode、Claude Code 等工具开发同一个项目的人。同一工具开多个开发会话，也按同样流程操作。
 
-本文对应本仓库当前脚本：协议增强版本 3，登记文件结构版本 2。命令以 Windows 的 PowerShell 7 为例。**先在可丢弃的演练项目操作一遍，再用到正式项目。** 示例路径、文件名和需求都需要替换成自己的实际值。
+本文对应本仓库当前脚本：协议版本 4，登记文件结构版本 2；项目配置文件自身的 `version` 为 1。这三个数字用途不同，不要手工改成一致。命令以 Windows 的 PowerShell 7 为例。**先在可丢弃的演练项目操作一遍，再用到正式项目。** 示例路径、文件名和需求都需要替换成自己的实际值。
 
 ## 阅读路线
 
@@ -15,6 +15,54 @@
 | 出错了，不知道该怎么办 | 第 9～10 节 |
 | 任务结束，想回收磁盘空间 | 第 11 节 |
 | 记不住命令 | 第 12～14 节 |
+
+## 0. 先看这一页：第一次怎么用
+
+如果你只想使用，不打算研究脚本，先按下面路线操作：
+
+1. 准备一个已有 Git 提交的业务项目，按第 3 节检查环境和已有改动。
+2. 按第 4 节安装；需要验证命令或本地配置复制时，先配置，再审查和提交安装文件。
+3. 把第 5.1 节提示词发给一个 AI，先登记任务，拿到它返回的真实目录。
+4. 在那个目录打开开发会话，粘贴 bundle 接续包；原来的登记会话停止写入这个任务。
+5. 让开发会话完成开发、审查、集成和验证。配置了验证命令时必须 verify 成功，再 publish。
+6. 在原项目查看回填成果，实际停止本任务写入者和服务，再 release。审查后按项目流程提交。
+7. 确认以后不再接续、成果已保存，才按第 11 节备份并清理。
+
+不要一开始同时开很多任务。先用一个小任务跑通，再开第二个独立任务。第 6～9 节的手动命令是供你或 AI 按需要使用，不必在 AI 已执行后再重复执行。
+
+### 0.1 哪些事由谁做
+
+| 事情 | 你负责 | AI / 脚本负责 |
+|---|---|---|
+| 明确需求 | 告诉 AI 目标、不能改什么、如何验收 | 查项目规则，细化范围和依赖 |
+| 创建隔离目录 | 提供原项目路径 | enter 登记并返回 task.path |
+| 打开正确项目 | 在产品里真正打开 task.path | 用实际 cwd 和 guard 核对 |
+| 开发和交付 | 检查结果是否符合需求 | 开发、验证、审查、prepare/publish |
+| 结束任务 | 确认旧会话和服务停止 | release 释放登记占用 |
+| 提交和清理 | 明确授权或自己执行 | 按授权审查、提交、备份和清理 |
+
+### 0.2 每个阶段在哪里操作
+
+| 位置 | 可以做什么 | 不要误做什么 |
+|---|---|---|
+| 工具仓库 | 查看、更新统一协议来源 | 当作你的业务项目开发 |
+| 原项目 `$projectPath` | 安装、查看成果、接收回填、审查提交 | 多个工具直接在这里同时改业务代码 |
+| 开发目录 `$taskInfo.path` | guard、编辑、任务验证、ready | 编辑另一任务目录 |
+| 候选目录 `$candidateInfo.path` | 解决冲突、审查集成结果、候选验证 | 在交付进行中直接 commit 或覆盖原项目 |
+
+脚本的 `--repo` 用于找到共享登记，不会替你切换当前终端或编辑器。特别是 guard，`--repo` 和真实 cwd 都必须指向本任务 worktree。
+
+### 0.3 怎样判断真的完成
+
+| 看到什么 | 说明什么 |
+|---|---|
+| enter 返回 path，guard 通过 | 可以开始在本任务目录开发 |
+| ready 返回 tree | 只完成任务快照冻结，还没有集成 |
+| prepare 返回 candidate，状态 prepared | 可以进行候选验证和最终审查 |
+| verify 返回 verification.status 为 passed | 本次配置命令成功；仍需业务审查 |
+| 任务状态 published | 成果已回填原项目，通常仍在暂存区 |
+| 任务状态 released | 登记资源已释放，目录仍保留 |
+| 原项目 git log 显示你的成果提交 | 成果已记录到本地提交；不代表推送或部署 |
 
 ## 1. 这个工具解决什么问题
 
@@ -61,6 +109,7 @@ C:/code/my-app.parallel/
 | agent | 工具标签 | 如 codex、zcode，仅用于识别 |
 | token | 本机任务接续码 | 防止误接管任务，不是安全认证 |
 | candidate | 临时集成后的候选目录 | 在这里解决冲突、验证最终结果 |
+| verify / 验证记录 | 脚本在候选中执行已配置的检查 | 成功记录绑定具体内容，变化后可能失效 |
 | 锁、lock | 避免脚本同时修改共享登记的机制 | 最终回填串行进行 |
 | common directory | 所有关联 worktree 共用的 Git 存储 | 保存共享对象、引用和任务登记 |
 
@@ -68,11 +117,12 @@ C:/code/my-app.parallel/
 
 `tree` 只描述文件内容，不代表构建通过、业务正确或正式提交。你会遇到三个不同的编号：`baseline_tree` 是起点；`ready.tree` 是任务成果；`candidate.tree` 是和最新共享成果集成后的结果。**prepare 用任务成果编号，publish 用候选编号。**
 
-### 2.1 四个“完成”不能混淆
+### 2.1 几种“完成”不能混淆
 
 | 操作 | 实际发生什么 | 还需要做什么 |
 |---|---|---|
 | ready | 冻结任务文件快照 | 审查任务成果 |
+| verify | 执行候选验证命令，记录退出码和日志 | 核对 passed，完成业务与最终差异审查 |
 | publish | 回填到原项目并暂存 | 按项目流程 commit，需要时 push、部署 |
 | release | 释放本任务资源和独占登记 | 保留目录，按需归档清理 |
 | worktree remove | 删除指定关联工作目录及 Git 注册 | 分支和本协议历史登记仍可能保留 |
@@ -87,7 +137,7 @@ C:/code/my-app.parallel/
 
 ## 3. 操作前准备
 
-需要 Git、Python 3.9 或以上，以及 Windows 的 PowerShell 7。打开 PowerShell 7，程序名应为 `pwsh.exe`，不要使用 Windows PowerShell 5.1。
+需要 Git、Python，以及 Windows 的 PowerShell 7。Python 建议安装仍受官方维护的 3.13 或更新稳定版本；脚本最低兼容 3.9，当前行为验证使用 3.13。最低兼容版本与推荐安装版本不同，维护状态说明见 [操作说明](worktree.md)。打开 PowerShell 7，程序名应为 `pwsh.exe`，不要使用 Windows PowerShell 5.1。
 
 ```powershell
 $PSVersionTable.PSVersion.Major
@@ -96,6 +146,8 @@ python --version
 ```
 
 第一行应至少为 `7`。命令不存在时，先安装或配置对应程序，再重新打开终端。不要通过改脚本来绕过缺少 Git/Python 的问题。
+
+Git 还需要支持 `merge-tree --write-tree -z --merge-base=<tree>`，prepare 会在创建候选前检查。项目已有 Git 2.45.1.windows.1 的行为验证记录，但不要只凭版本号猜测能力；按实际错误处理。PowerShell 代码块均在 `pwsh.exe` 终端执行，JSON 配置块保存到配置文件，`text` 提示词块发给 AI，不要把三种内容都粘贴进终端。
 
 目标项目还必须满足：有至少一次 Git 提交、处于普通分支、没有未完成的 merge/rebase、不是 sparse checkout，也不含 submodule。如果项目尚未纳入 Git，让 AI 先单独检查并初始化；不要直接把包含密码、数据库和运行文件的整个目录加入 Git。
 
@@ -111,6 +163,20 @@ git -C $projectPath worktree list
 
 `status --short` 没有输出通常表示 Git 关注的文件没有改动。它不证明忽略文件不存在。已有修改要先搞清楚是谁写的、是否需要保留；本协议不会替你清空它们。
 
+### 3.1 怎么看懂 Git 的简短状态
+
+例如输出 `M  src/login/session.js`，路径前有两列：第一列是暂存区变化，第二列是尚未暂存的工作区变化。[Git status 官方说明](https://git-scm.com/docs/git-status)
+
+| 示例 | 意思 | 本流程中常见于 |
+|---|---|---|
+| ` M 文件` | 工作区改了，还没暂存 | 开发中 |
+| `M  文件` | 修改已暂存 | publish 后的原项目 |
+| `MM 文件` | 暂存后又改了一次 | 需要同时审查两个版本 |
+| `?? 文件` | 新文件尚未跟踪 | 新增源码或意外产生的运行文件 |
+| `UU 文件` | 两边修改产生未解决冲突 | 候选冲突现场；其他冲突也可能显示 UD、DU、AA 等 |
+
+`git diff` 看未暂存修改，`git diff --cached` 看已暂存修改。原项目在 publish 后显示 `M `、`A ` 等是正常情况，不要为了消除状态而清空暂存区。
+
 ## 4. 首次安装：只做一次
 
 ### 4.1 区分“工具仓库”和“业务项目”
@@ -122,6 +188,8 @@ git -C $projectPath worktree list
 ```powershell
 git clone https://github.com/huangjienoahv1/parallel-code-tasks.git C:/tools/parallel-code-tasks
 if ($LASTEXITCODE -ne 0) { throw '克隆失败，停止操作' }
+$parallelScript = 'C:/tools/parallel-code-tasks/.agents/skills/parallel-code-tasks/scripts/parallel_tasks.py'
+$projectPath = 'C:/code/my-app' # 替换成真实业务项目
 ```
 
 如果你正在使用本仓库，不必再次克隆，可直接设置：
@@ -159,7 +227,41 @@ if ($LASTEXITCODE -ne 0) { throw '安装失败，停止操作' }
 
 这不保证产品已读取规则。没有自动规则入口的产品，把第 5 节提示词粘贴到会话。
 
-### 4.3 审查安装内容并纳入基线
+### 4.3 安装后先配置，再创建任务
+
+只改文档、不启动服务时，可以保留默认空配置。需要服务、数据库或本地配置文件时，在原项目调整 `.parallel-code-tasks.json`，与安装文件一起审查后纳入基线。
+
+| 需求 | 配什么 | 还要做什么 |
+|---|---|---|
+| 启动多个服务 | `port:auto` 与业务环境变量 | 确认应用真实读取这个端口 |
+| 任务需要 `.env.local` | `copy_files` 白名单 | 文件在原项目存在，且由已知基线的 Git 忽略规则忽略 |
+| 公共接口不能并行改 | `exclusive_paths` | 为相关任务声明准确 scope |
+| 回填前必须编译或检查 | `verification.commands` | 使用项目已有命令，且能自动退出 |
+
+下面是一个**Python 项目的完整最小配置示例**，仅适用于确有 `src` 目录、使用 Python 的项目。Java、Vue 等项目不要照抄其中命令；让 AI 按项目已有构建要求选择，不额外执行前端测试套件。
+
+```json
+{
+  "version": 1,
+  "copy_files": [],
+  "env": {},
+  "resource_templates": [],
+  "exclusive_paths": [],
+  "port_range": [18000, 18999],
+  "verification": {
+    "commands": [["python", "-m", "compileall", "-q", "src"]],
+    "timeout_seconds": 300
+  }
+}
+```
+
+`commands` 是多条参数数组，不是终端命令字符串，不解析 `&&`、管道或环境变量替换。执行 PowerShell 脚本的参数形式为 `["pwsh.exe", "-NoProfile", "-File", "scripts/check.ps1"]`。长时间运行的开发服务器不适合直接当作验证命令。语法检查成功也不等于业务验收通过。
+
+已有配置时合并字段，保留现有 `env`、白名单、资源和独占路径，不直接整份覆盖。不要把密码写进会提交的 JSON。完整环境示例见 [configuration.md](configuration.md)。
+
+**配置在 enter 时冻结。** 后来修改原项目配置只影响新任务，旧任务不会自动增加验证要求；不要手动改任务登记来补配。所有参与者使用版本 4 脚本，才能按当前规则校验。
+
+### 4.4 审查安装内容并纳入基线
 
 **先检查已有修改，再按项目流程提交安装文件，之后启动并行任务。** 未提交的安装文件可能不在新 worktree 中，而且会成为阻止回填的未知修改。
 
@@ -198,6 +300,7 @@ if ($LASTEXITCODE -ne 0) { throw '提交失败，停止操作' }
 所有编辑和命令必须在该任务 worktree；guard 通过后开发。
 你不是唯一写入者，不撤销其他工具修改。
 开发后执行必要验证、ready、审查、prepare、候选验证和审查、publish。
+配置了 verification.commands 时，先解决冲突并 resolve，停止开发服务后 verify 成功，再 publish。
 真正停止本任务所有写入者和服务后 release。
 不要自动提交、推送、部署或删除目录；汇报实际完成和验证结果。
 ```
@@ -220,6 +323,18 @@ python $parallelScript --repo $projectPath status --format table
 
 它显示任务状态、目录、资源和建议下一步。一个任务完成就能交付，不需要等所有任务完成。
 
+### 5.4 两个任务同时做，会发生什么
+
+假设 A 修登录，B 做报表，两者都已经在各自 worktree 开发：
+
+1. A 完成后独立 ready、prepare、验证审查、publish，B 不必停止自己的开发。
+2. B 的开发目录不会突然出现 A 的修改；B 之后 prepare 时才集成最新共享成果。
+3. 如果 B 在 A 回填之前已经 prepare，A 回填后 B 的旧候选会过期。B 应重新 prepare、验证和审查。
+4. 两人都改了同一文件，Git 会尝试三方合并；需要人工判断时，冲突留在 B 自己的候选，按第 9.3 节处理。
+5. C 依赖 A 的新接口，应等 A publish 成功后再 enter。任务已经开始后不要在其中盲目 pull 原项目分支，尤其 A 的成果可能尚未 commit。
+
+一项需求需要多人协作时，拆成边界明确的独立任务，不要让两个 AI 同时写同一 task.path。交接同一个任务时，先停止旧写入者，再由新会话接续原 ID/token。
+
 ## 6. 手动操作：登记、打开、开发
 
 如果希望自己执行命令，以下步骤按顺序做。一个终端建议只管理一个任务，避免变量串到其他任务。新开终端时重新设置脚本与项目路径；变量不会自动保存。
@@ -237,7 +352,7 @@ function Invoke-ParallelJson {
 }
 ```
 
-这个函数只适用于默认 JSON 输出，不用于 `--format table`、`bundle --format text` 或输出混合了 CLI 文本的 `launch`。下文使用它是为了防止上一条失败后仍继续操作。
+这个函数只适用于默认 JSON 输出，不用于 `--format table`、`bundle --format text` 或输出混合了 CLI 文本的 `launch`。下文使用它是为了防止上一条失败后仍继续操作。失败后旧变量可能仍保留上一次结果，不能继续使用旧 `$candidateInfo` 或 `$verificationResult`；先查最新 status，再按状态恢复。
 
 ### 6.2 登记任务
 
@@ -400,7 +515,7 @@ push 和部署按项目流程另行授权、执行和验证。当前流程并没
 
 ### 8.1 只是关闭工具，没有 release
 
-文件和任务登记仍保留，资源通常仍处于登记占用状态。确认旧会话及服务的实际情况，用同一 ID/token、同一 worktree 继续；先 status。working 状态先 guard，再开发；ready/conflict/prepared 等状态按对应交付步骤继续，不能直接 guard 后修改；published 状态应停止进程再 release。若 launch 登记异常，先按第 9.7 节核查。
+文件和任务登记仍保留，资源通常仍处于登记占用状态。确认旧会话及服务的实际情况，用同一 ID/token、同一 worktree 继续；先 status，再重新获取 bundle，它会带入当前状态、下一步及候选信息。working 状态先 guard，再开发；ready/conflict/prepared 等状态按对应交付步骤继续，不能直接 guard 后修改；published 状态应停止进程再 release。若 launch 登记异常，先按第 9.7 节核查。
 
 ### 8.2 暂时不做，释放资源但保留工作
 
@@ -418,7 +533,7 @@ if ($resumeResult.task.status -eq 'working') {
 }
 ```
 
-resume 重新检查资源和独占路径，可能因为别人已占用而失败。它保留原任务基线，不会自动拉取别人刚完成的成果。原来暂停在 ready/prepared 等状态，恢复后仍应按那个状态的流程继续。
+resume 重新检查资源和独占路径，可能因为别人已占用而失败。它保留原任务基线，不会自动拉取别人刚完成的成果。原来暂停在 ready/prepared 等状态，恢复后仍应按那个状态的流程继续；重新获取 bundle，不继续使用暂停前的状态快照。
 
 ### 8.3 ready 后又想改代码
 
@@ -444,10 +559,15 @@ $taskId = 'login-fix-1'
 $taskProperty = $savedState.tasks.PSObject.Properties[$taskId]
 if ($null -eq $taskProperty) { throw '没有这个任务，核对项目路径和 ID' }
 $taskInfo = $taskProperty.Value
-$taskTree = $taskInfo.tree # 已 ready 的任务可从登记找回冻结树；working 时可能为空
+$taskTree = $taskInfo.tree # 仅在 ready 后且未重新开发时作为当前冻结树使用
+$candidateInfo = $null
+if ($taskInfo.candidate) {
+    $candidateInfo = $taskInfo.candidates | Where-Object { $_.id -eq $taskInfo.candidate }
+}
+$taskInfo | Select-Object id, status, path
 ```
 
-这会把原 token 放回变量，不需要打印整个登记文件。不要手动改 JSON、重新 enter 同一 ID 或向公共平台上传登记。status 默认隐藏 token。
+这会把原 token 和当前候选放回变量，不需要打印整个登记文件。旧候选列表里的最后一项未必仍然有效，以 `taskInfo.candidate` 指定的 ID 为准。不要手动改 JSON、重新 enter 同一 ID 或向公共平台上传登记。status 默认隐藏 token。
 
 ## 9. 出错恢复：先诊断，再按状态处理
 
@@ -476,6 +596,8 @@ doctor 不会修复、删除或抢锁。原目录显示 dirty 可能是正常回
 | preparing | 核实候选后 recover，可能转 conflict 或重建候选 |
 | publishing / pending | 暂停原目录写入和回填，核查后 recover |
 | launch starting/running/interrupted | 核查真实进程，停止后按 launch.id 恢复 |
+| verification.status 为 failed | 读步骤与日志，按第 9.9 节区分代码、环境或超时 |
+| verification.status 为 running/interrupted | 核查进程，停止后 recover --workers-stopped，再重验 |
 | 锁等待超时 | doctor 核查持锁进程，等待正常操作结束 |
 | 环境文件缺失或变化 | 保留现场，找回原始文件，不改登记哈希绕过 |
 
@@ -485,7 +607,7 @@ doctor 不会修复、删除或抢锁。原目录显示 dirty 可能是正常回
 
 由原写入者审查、验证并按项目流程保存或提交；已知回填成果若仅暂存状态被改变，核实内容后可重新暂存完整已知成果。不要把不认识的内容一股脑 add/commit，也不要删除它们。处理完成后重新 prepare、审查候选和 publish。
 
-### 9.3 文本冲突：只在当前候选解决
+### 9.3 合并冲突：只在当前候选解决
 
 两个任务可能都改了同一个文件。A 先回填后，B 的 prepare 可能产生 `conflict`，现场留在 B 的候选目录。
 
@@ -496,6 +618,8 @@ $candidateInfo = $currentTask.candidates | Where-Object { $_.id -eq $currentTask
 if ($null -eq $candidateInfo) { throw '没有当前候选，先核查 doctor' }
 Set-Location -LiteralPath $candidateInfo.path
 git status --short
+$inspection = Invoke-ParallelJson -CommandArguments @('inspect', '--task', $taskInfo.id, '--token', $taskInfo.token)
+$inspection.candidate.merge_messages | ConvertTo-Json -Depth 20
 ```
 
 文件里可能出现 `<<<<<<<`、`=======`、`>>>>>>>`。让 AI 根据业务意图合并双方修改、去掉标记并解释处理结果，不要全部选择“我的”或“他们的”。删除/改名/二进制冲突未必有这些标记，应结合 Git 状态检查。inspect 返回的 `candidate.merge_messages` 包含冲突类型和路径；目录重命名冲突可能没有未合并索引，仍需审查并 resolve。
@@ -573,6 +697,8 @@ $recoveryResult = Invoke-ParallelJson -CommandArguments @(
 
 存在真实未解决冲突时转为 conflict；其他情况可能创建新候选。查看返回结果和 status，重新验证、审查，不把 recover 成功等同于 publish 成功。
 
+版本 4 还识别已完整物化、但没有冲突索引的树合并冲突。查看 `candidate.failure_kind`：`merge-conflict` 走冲突流程；`prepare-error` 先按 `candidate.error` 核查环境、Git 能力或文件复制错误，不能假装是普通文本冲突直接 resolve。
+
 ### 9.6 回填途中断开
 
 状态 `publishing` 或存在本任务 pending 时，先暂停其他回填和原目录编辑/提交，核查 Git 状态和 doctor，再执行：
@@ -621,6 +747,60 @@ if ($LASTEXITCODE -ne 0) { throw '旧锁恢复被拒绝，保留现场' }
 
 这是旧目录锁专用操作，不用于当前内核锁。其他主机、活进程、未知内容或指纹变化会被拒绝。
 
+### 9.9 候选验证失败、超时或中断
+
+这里要同时看两种状态：任务可能仍是 `prepared`，候选内的 `verification.status` 却是 `failed`。prepared 只说明候选已准备好，不能证明验证通过。
+
+从最新登记读取当前候选和验证步骤，不依赖失败前的旧变量：
+
+```powershell
+$statusInfo = Invoke-ParallelJson -CommandArguments @('status')
+$currentTask = $statusInfo.tasks | Where-Object { $_.id -eq $taskInfo.id }
+$candidateInfo = $currentTask.candidates | Where-Object { $_.id -eq $currentTask.candidate }
+if ($null -eq $candidateInfo) { throw '没有当前候选，先核查 doctor' }
+$verificationRecord = $candidateInfo.verification
+if ($null -eq $verificationRecord) { throw '尚无验证记录，先查看 verify 的实际错误' }
+$verificationRecord | Select-Object id, status, exit_code, error_type
+$verificationRecord.steps | Select-Object number, program, exit_code, failure_kind, log_path
+$lastStep = $verificationRecord.steps | Select-Object -Last 1
+if ($lastStep -and (Test-Path -LiteralPath $lastStep.log_path)) {
+    Get-Content -LiteralPath $lastStep.log_path -Tail 80
+}
+```
+
+日志可能含业务数据或配置，发给 AI 排查前隐藏秘密。日志为空也不证明成功；可执行程序不存在等启动错误，可能只有步骤中的 failure_kind。
+
+| 检查结果 | 处理方式 |
+|---|---|
+| 代码编译或业务检查失败 | 回开发目录 reopen，修复、验证、ready、审查、prepare，再验证新候选 |
+| 程序不存在、依赖未装或外部服务不通 | 按项目要求修复候选环境和依赖，确保代码和受管环境未变，再 verify |
+| `failure_kind` 为 timeout | 先核查并停止残留后代进程，再定位为何超时，不盲目拉长限制 |
+| 验证命令本身配置错了 | 在原项目审查修改配置，新任务使用新配置；旧任务配置不会被自动替换 |
+| 候选已过期 | 重新 prepare；旧验证记录不能移到新候选使用 |
+| 候选白名单文件内容变化 | 核查变化合理后，在当前候选重新 verify |
+| 候选 environment.json 变化 | 重新 prepare 生成环境，验证新候选；不要篡改登记哈希 |
+| `running` / `interrupted` | 核查并实际停止验证及后代进程，执行下面的恢复，再重验 |
+
+仅当验证记录确实为 running/interrupted，且确认所有相关进程已停止时执行：
+
+```powershell
+$recoveryResult = Invoke-ParallelJson -CommandArguments @(
+    'recover', '--task', $taskInfo.id, '--token', $taskInfo.token, '--workers-stopped'
+)
+```
+
+恢复只把中断验证标记为失败，不能代替 verify。确认候选仍然 prepared 且未过期后，按第 7.3 节重新验证；passed 和最终审查均通过才 publish。普通 failed 记录无需靠 recover 清掉，可以在原因修复后重验。未配置命令时 verify 会明确拒绝，应按项目要求人工验证，不能伪造 passed 记录。
+
+### 9.10 回填后才发现功能有问题
+
+先记录错误表现、受影响任务和原项目 Git 状态，暂停进一步发布或部署。publish/release 没有“撤销回填”命令，recover 处理的是中断，不会把已经发布的功能倒退回去。
+
+- 成果尚未提交：保留原项目已回填内容，基于最新共享成果创建新的修复任务，在独立目录修复并重新交付。
+- 成果已提交：同样优先使用新修复任务。确需撤销提交时，先查清是否包含其他任务成果，再按项目授权处理，不能把整个提交盲目回滚。
+- 已部署到外部环境：按该项目真实部署和回滚流程操作。本协议没有服务器或数据库回滚能力。
+
+不要用 reset/clean、手动删登记或覆盖原目录来制造“恢复完成”。
+
 ## 10. 其他常见问题
 
 | 问题 | 怎么处理 |
@@ -660,7 +840,19 @@ if ($LASTEXITCODE -ne 0) { throw '旧锁恢复被拒绝，保留现场' }
 | 任务与候选分支 | 不会 | 可保留，磁盘占用通常远小于依赖目录 |
 | 协议历史、日志、快照引用 | 不会 | 当前无 prune/forget/cleanup 命令，保留 |
 
+如果接入的是 Codex 管理的原生目录，应用自身仍可能归档或自动清理它，协议中的 working/parked 状态不会阻止应用清理。接入前须先处理默认 detached HEAD 并安排目录保留；具体步骤见 [原生 worktree 接入说明](worktree.md#接入-codex-原生-worktree)。未完成的任务不要归档关联聊天；目录已被移除时，先通过原工具恢复，再用 doctor 核对，不能只凭任务登记继续写入。
+
 **默认建议：先完成回填与原项目提交，再 release 和备份，最后只清理明确结束的任务目录。** 暂停的 parked 任务要继续做，就保留目录。对于放弃的未交付任务，先 parked 和归档保留；当前没有“取消并删除登记”的完整生命周期命令，小白不要直接抹掉它。
+
+| 你现在的情况 | 今天是否清理 |
+|---|---|
+| 还在开发、等待验收或以后继续 | 不清理，按需 parked |
+| published，但未核对原项目成果或仍在跑服务 | 先核对、停服务和 release |
+| released，成果已提交，备份已核对 | 可以逐个归档并移除 worktree |
+| 想放弃未交付任务 | 先停进程、parked 和备份；保留目录，不伪装成已交付 |
+| 某个旧候选仍有冲突或用途不明 | 保留该候选，让 AI 先核查 |
+
+清理收益主要来自独立源码、依赖和构建输出；共享 Git 对象、历史登记和快照引用仍可能占空间。`worktree remove` 不承诺清空全部历史占用，不能因此手动删除共享 Git 文件。
 
 ### 11.2 清理前检查单
 
@@ -728,9 +920,14 @@ git -C $cleanupPath status --short --untracked-files=all
 git -C $cleanupPath ls-files --others --ignored --exclude-standard
 git -C $cleanupPath diff --stat
 git -C $cleanupPath diff --cached --stat
+$unmergedEntries = git -C $cleanupPath ls-files --unmerged
+if ($LASTEXITCODE -ne 0) { throw '检查冲突索引失败' }
+if ($unmergedEntries) { throw '该历史候选仍有未解决冲突，保留并人工核查，不执行后续归档或删除' }
 ```
 
 Git 状态为空也可能有 `.env`、依赖、本地数据库等忽略文件；删除目录前仍要完整备份。
+
+**普通 remove 也可能一并删掉忽略文件**，例如 `.env.local` 和本地数据；“干净”只针对 Git 检查，不能代替备份。数据库文件或目录外资源还需要各自的备份方式。
 
 Git 的普通 `worktree remove` 要求工作区没有跟踪文件修改和未跟踪文件；脏目录会被拒绝。**这通常是在保护成果，不是让你加 force 的提示。** [Git worktree remove 官方说明](https://git-scm.com/docs/git-worktree)
 
@@ -743,9 +940,18 @@ if ($LASTEXITCODE -ne 0) { throw '暂存已跟踪文件失败' }
 # git -C $cleanupPath add -- src/实际新增文件.js
 git -C $cleanupPath diff --cached --stat
 git -C $cleanupPath diff --cached
-# 暂存区有已审查内容才执行；没有变化就跳过 commit：
-git -C $cleanupPath commit -m 'chore(archive): 保存已结束任务的本地代码成果'
-if ($LASTEXITCODE -ne 0) { throw '归档提交失败，停止清理' }
+```
+
+人工审查上面的暂存内容后，**单独**执行下一段。没有变化时跳过提交，避免把 Git 的“无内容可提交”当成故障：
+
+```powershell
+git -C $cleanupPath diff --cached --quiet
+$stagedDiffExitCode = $LASTEXITCODE
+if ($stagedDiffExitCode -notin @(0, 1)) { throw '检查归档暂存内容失败' }
+if ($stagedDiffExitCode -eq 1) {
+    git -C $cleanupPath commit -m 'chore(archive): 保存已结束任务的本地代码成果'
+    if ($LASTEXITCODE -ne 0) { throw '归档提交失败，停止清理' }
+}
 git -C $cleanupPath status --short --untracked-files=all
 ```
 
@@ -843,6 +1049,20 @@ if ($LASTEXITCODE -ne 0) { throw '从分支备份恢复失败' }
 
 这是独立恢复仓库，不会自动接续旧协议任务或带回原数据库。已删除的 released 历史任务不 resume；有后续需求在原项目创建新任务，按规则引用恢复成果。
 
+### 11.12 可以直接发给 AI 的清理要求
+
+```text
+请检查原项目 <绝对路径> 中任务 <任务ID> 是否可以归档清理。
+先只读核对 status、Git 状态、所有开发/候选目录和分支，核实任务已 released，
+原项目已提交预期成果、相关写入者及服务已停止。
+逐个列出可清理的准确路径、必须保留的内容、备份位置与核对方法。
+对未交付、仍有冲突、尚有进程或归属不明的目录，保留并说明原因。
+完成备份与核对，给出明确的待删除清单；本条只授权检查和备份，不授权删除。
+不重置、不强删、不改登记、不删除共享快照引用，不操作其他任务。
+```
+
+这份模板故意停在具体删除清单，供你检查；确认后可以明确说“按这份清单清理”。如果你已明确授权了具体任务的清理，AI 可在核对和备份后继续，不需要重复确认。
+
 ## 12. 任务状态速查
 
 | 状态 | 中文含义 | 下一步 |
@@ -860,7 +1080,7 @@ if ($LASTEXITCODE -ne 0) { throw '从分支备份恢复失败' }
 
 ## 13. 命令速查
 
-以下子命令前都要有 `python $parallelScript --repo $projectPath`。任务操作还需要本任务 `--task` 和 `--token`，具体参数可用 `<子命令> --help` 查看。
+通常在子命令前加 `python $parallelScript --repo $projectPath`。**guard 例外：真实 cwd 在任务目录，且使用 `--repo $taskInfo.path` 或 `--repo .`。** 任务操作还需要本任务 `--task` 和 `--token`，具体参数可用 `<子命令> --help` 查看。
 
 | 命令 | 用途 |
 |---|---|
@@ -873,7 +1093,8 @@ if ($LASTEXITCODE -ne 0) { throw '从分支备份恢复失败' }
 | reopen --workers-stopped | 冻结后返回开发 |
 | prepare --reviewed-tree 任务tree | 生成最新集成候选 |
 | inspect | 读取候选现场及实际树 |
-| resolve --reviewed-tree 实际候选tree | 登记已验证审查的冲突解决结果 |
+| resolve --reviewed-tree 实际候选tree | 登记已审查的冲突解决结果，再进行候选验证 |
+| verify --reviewed-tree 候选tree --workers-stopped | 配置了命令时执行候选验证，成功后方可回填 |
 | publish --reviewed-tree 候选tree | 串行回填原目录并暂存 |
 | release --workers-stopped | 已交付则释放，未交付则暂停 |
 | resume --workers-stopped | 恢复 parked 任务 |

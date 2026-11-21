@@ -20,7 +20,7 @@ description: 让 Codex、ZCode、OpenCode、Claude Code 或其他编程工具在
 
 ## 接入与启动
 
-读取 [操作说明](references/worktree.md)，首次先运行 `--help`。需要支持 `merge-tree --write-tree -z --merge-base=<tree>` 的 Git、Python 3.9+；仅使用标准库。Windows 使用 `pwsh.exe`（PowerShell 7）。协议版本 4，所有参与者统一升级脚本后再操作。
+读取 [操作说明](references/worktree.md)，首次先运行 `--help`。需要支持 `merge-tree --write-tree -z --merge-base=<tree>` 的 Git；Python 最低兼容 3.9，推荐仍受官方维护的 3.13 或更新稳定版本，当前行为验证使用 3.13。仅使用标准库。Windows 使用 `pwsh.exe`（PowerShell 7）。协议版本 4，所有参与者统一升级脚本后再操作。
 
 向首次使用者讲解或交接时，参考 [小白使用手册](references/beginner-guide.md)，涵盖概念、逐步操作、出错恢复和归档清理。释放资源不会删除 worktree；当前没有自动清理协议历史的命令。
 
@@ -32,11 +32,11 @@ description: 让 Codex、ZCode、OpenCode、Claude Code 或其他编程工具在
 python '<统一Skill绝对路径>/scripts/parallel_tasks.py' --repo '<原项目绝对路径>' enter --agent '<工具标签>' --task '<唯一ID>' --goal '<目标及验收>' --scope '<相对文件或目录>' --resource port:auto
 ~~~
 
-`enter` 返回目录、分支、接续码和实际基线，并生成自包含 handoff。用 `bundle --format text` 重新获取提示词，携带到实际开发会话；协议和原项目规则用绝对路径读取，避免未提交规则在新 worktree 中缺失。
+`enter` 返回目录、分支、接续码和实际基线，并生成自包含 handoff。用 `bundle --format text` 重新获取提示词，携带到实际开发会话；接续包包含生成时的状态、下一步及当前候选，先 status 核对，状态改变后重新获取。协议和原项目规则用绝对路径读取，避免未提交规则在新 worktree 中缺失。
 
 图形产品在返回的 task.path 打开工作区；CLI 可用 `launch -- <可执行程序> <参数>` 在该目录启动，注入任务环境并记录退出码。launch 不自动发送提示词、不验证产品编辑沙箱，也不停止外部服务。详见 [项目配置](references/configuration.md)。
 
-在任务真实 cwd 执行 `guard` 后开发，重启接续也先 guard。暂停任务先 resume；冻结后继续修改先 reopen。优先复用无人写入且确实适合的原生 worktree，用 `enter --worktree` 登记；否则由脚本创建。
+仅 working 状态在任务真实 cwd 执行 `guard` 后开发。暂停任务先 resume，再按恢复状态接续；冻结后需要重新开发先 reopen，其他状态按 bundle/status 指引交付或恢复。优先复用无人写入、干净、有独立分支且 HEAD 符合登记基线的原生 worktree，用 `enter --worktree` 登记；否则由脚本创建。Codex 默认 detached HEAD 的接入步骤与原生自动清理边界见 [操作说明](references/worktree.md#接入-codex-原生-worktree)。
 
 ## 开发与交付
 

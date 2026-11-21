@@ -54,12 +54,14 @@ verify --reviewed-tree <候选tree> --workers-stopped 成功后才可 publish。
 先 status 再 enter；把返回的实际 worktree 作为所有编辑和命令根目录，
 guard 通过后开发。你不是仓库唯一执行者，不撤销其他工具改动。
 必要验证后逐个 ready、审查、prepare、验证候选、审查、publish。
+配置 verification.commands 时，冲突先 resolve，实际停止开发服务及旧验证进程，
+再 verify --reviewed-tree <候选tree> --workers-stopped；成功并最终审查后 publish。
 不需要等待其他任务；不自动提交。保留失败现场及尚在运行的服务信息。
 ~~~
 
 ## 转到实际 worktree 或重启接续
 
-优先运行 `bundle --task <ID> --token <接续码> --format text`，脚本会生成含实际绝对路径、目标、基线、认领与资源的自包含提示词。CLI 可以使用 `launch -- <程序> <参数>` 确保启动 cwd 和任务环境；图形产品在实际目录打开并显式使用环境文件。下面是手工接续模板。
+优先运行 `bundle --task <ID> --token <接续码> --format text`，脚本会生成含实际绝对路径、目标、基线、认领、资源、当前状态、下一步和候选信息的自包含提示词。执行前用 status 核对，resume 或恢复状态后重新获取 bundle。CLI 可以使用 `launch -- <程序> <参数>` 确保启动 cwd 和任务环境；图形产品在实际目录打开并显式使用环境文件。下面是手工接续模板。
 
 ~~~text
 接续已登记任务，不重新 enter：
@@ -70,8 +72,11 @@ guard 通过后开发。你不是仓库唯一执行者，不撤销其他工具�
 统一协议和脚本：<绝对路径>。
 目标/验收、范围、接口、资源、验证方法：<自包含内容>。
 
-先读取协议和生效的项目规则。在上述实际目录 guard 后继续，
-暂停任务先 resume --workers-stopped；确认没有旧执行者同时写这个任务目录。
+先读取协议和生效的项目规则，status 确认当前状态和旧执行者已停止。
+working 状态在上述任务目录、以该目录作为 --repo 执行 guard 后开发；
+parked 先 resume --workers-stopped，再按恢复状态接续。
+ready/conflict/prepared 按冻结、冲突或候选步骤继续，不能直接继续修改；
+需要重新开发先 reopen。published 先停止相关进程再 release；released 新需求新建任务。
 新共享成果不自动拉取到进行中的目录，交付时三方合并。
 不能写原项目或其他任务目录，不自动提交/推送/部署/清理。
 ~~~

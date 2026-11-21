@@ -900,25 +900,53 @@ def resume(args, directory, root, common):
 
 
 def bundle_data(task):
+    """接续包是状态快照；仅 working 状态指引进入开发流程。"""
     script = str(Path(__file__).resolve())
     skill_root = Path(script).parents[1]
-    prompt = "\n".join([
-        "按多工具协作协议接续此任务，不重新 enter，也不接管其他任务。",
+    status = TaskStatus(task["status"]).value
+    action = next_action(task)
+    candidate = next((item for item in task["candidates"] if item["id"] == task.get("candidate")), None)
+    frozen_status = status in {
+        TaskStatus.READY, TaskStatus.PREPARING, TaskStatus.CONFLICT, TaskStatus.PREPARED
+    }
+    task_tree = task.get("tree") if frozen_status else None
+    lines = [
+        "按多工具协作协议接续此任务，不重复登记同一任务，也不接管其他任务。",
         f"先读取 {skill_root / 'SKILL.md'}，以及原项目 {task['source_path']} 的 AGENTS/README 和实际生效规则。",
-        f"所有读写和命令的真实工作区：{task['path']}",
+        f"任务开发目录：{task['path']}；仅 working 状态可在此开发。",
         f"任务：{task['id']}；工具标签：{task['agent']}；接续码：{task['token']}",
+        f"当前状态：{status}；下一步：{action}",
         f"分支：{task['branch']}；基线 HEAD：{task['baseline_head']}；基线 tree：{task['baseline_tree']}",
         f"目标：{task.get('goal') or '沿用原任务目标；开始前补充具体需求和验收标准'}",
         f"范围：{', '.join(task['scope'])}；独占：{', '.join(task['exclusive']) or '无'}",
         f"登记资源：{', '.join(task['resources']) or '无'}",
         f"统一脚本：{script}",
-        f"在任务目录 guard --task {task['id']} --token {task['token']}，确认实际编辑器也以此目录为根。",
-        "若状态已暂停先 resume；已冻结要继续修改先 reopen。验证后 ready，审查任务树，prepare；冲突先 resolve。",
-        "配置 verification.commands 时，停止开发服务后 verify --workers-stopped --reviewed-tree <候选tree>，成功并审查后 publish；未配置时人工验证。",
-        "不擅自提交、推送、部署或删除成果；停止本任务全部写入者和服务后才 release --workers-stopped。",
+        "先运行 status 核对最新状态，并确认旧执行者已停止；接续包只反映生成时的状态。",
+    ]
+    if task_tree:
+        lines.append(f"已冻结任务 tree：{task_tree}；prepare 审查参数使用任务 tree。")
+    if candidate:
+        lines.append(f"当前候选目录：{candidate['path']}；冲突处理和候选验证使用此目录。")
+        if candidate.get("tree"):
+            lines.append(f"候选 tree：{candidate['tree']}；verify/publish 审查参数使用候选 tree。")
+        if candidate.get("verification"):
+            lines.append(f"候选验证状态：{candidate['verification']['status']}。")
+    if status == TaskStatus.WORKING:
+        lines.append(f"在任务目录、以该目录作为 --repo 执行 guard --task {task['id']} --token {task['token']}，"
+                     "确认实际编辑器也以此目录为根；通过后开发、验证，再 ready。")
+    elif status == TaskStatus.PARKED:
+        lines.append("resume --workers-stopped 后重新获取 bundle，按实际恢复状态接续。")
+    elif frozen_status:
+        lines.append("保持已冻结任务目录不变；需要重新开发时，先停止旧执行者及候选写入，再 reopen --workers-stopped。")
+        lines.append("配置 verification.commands 时，冲突先 resolve，停止开发服务和旧验证进程后 "
+                     "verify --workers-stopped --reviewed-tree <候选tree>，成功并审查后 publish；未配置时人工验证。")
+    lines.extend([
+        "不擅自提交、推送、部署或删除成果；资源释放按当前状态指引执行。",
         "图形工具启动不会自动注入任务环境；读取环境文件并按实际项目启动方式使用，勿公开环境值。",
     ])
-    return {"cwd": task["path"], "script": script, "prompt": prompt,
+    return {"cwd": task["path"], "script": script, "prompt": "\n".join(lines),
+            "status": status, "next_action": action, "task_tree": task_tree,
+            "candidate": {key: candidate.get(key) for key in ("id", "path", "tree")} if candidate else None,
             "environment_path": task.get("environment_path"), "environment_keys": task.get("environment_keys", [])}
 
 
@@ -982,10 +1010,19 @@ NEXT = {"creating": "doctor；停止写入后 recover --workers-stopped", "worki
         "parked": "确认旧写入者已停止后 resume --workers-stopped", "released": "成果保留；新需求新建任务"}
 
 
+def next_action(task):
+    """与接续包共享状态指引；未结束的候选验证必须先恢复。"""
+    candidate = next((item for item in task["candidates"] if item["id"] == task.get("candidate")), {})
+    if task["status"] != TaskStatus.PARKED and candidate.get("verification", {}).get("status") in {"running", "interrupted"}:
+        return ("先核查验证及其子进程；正常运行时等待完成，中断时停止残留进程，再 recover --workers-stopped；"
+                "结束或恢复后重新获取 bundle")
+    return NEXT.get(task["status"], "doctor 核查")
+
+
 def status(args, directory, root, common):
     state = read_state(directory)
     tasks = [{**{key: value for key, value in public(task).items() if key != "token"},
-              "next_action": NEXT.get(task["status"], "doctor 核查")} for task in state["tasks"].values()]
+              "next_action": next_action(task)} for task in state["tasks"].values()]
     data = {"repository": str(root), "common": str(common), "state_file": str(directory / "project.json"),
             "revision": state["revision"], "locked": (directory / "lock").exists() or lock_info(directory / "mutex.lock")["held"],
             "source": state["source"], "pending": state["pending"], "tasks": tasks}

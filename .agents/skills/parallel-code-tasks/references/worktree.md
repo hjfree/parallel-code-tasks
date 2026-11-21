@@ -2,7 +2,9 @@
 
 第一次接触 Git/worktree，请先看 [小白使用手册](beginner-guide.md)，其中包含逐步命令、故障恢复分流和归档清理流程。本页保留精确协议条件。
 
-scripts/parallel_tasks.py 使用 Git 和 Python 标准库；launch 启动调用者指定的程序，verify 运行冻结配置中的验证命令。所有工具调用同一版本。Windows 使用 pwsh.exe（PowerShell 7），Python 3.9+。prepare 会在登记候选前实测 Git 是否支持 merge-tree --write-tree -z --merge-base=<tree>，不支持时明确报错。
+scripts/parallel_tasks.py 使用 Git 和 Python 标准库；launch 启动调用者指定的程序，verify 运行冻结配置中的验证命令。所有工具调用同一版本。Windows 使用 pwsh.exe（PowerShell 7）。Python 最低兼容 3.9，推荐使用仍受官方维护的 3.13 或更新稳定版本；当前行为验证使用 3.13，其他版本仍需实际验证。prepare 会在登记候选前实测 Git 是否支持 merge-tree --write-tree -z --merge-base=<tree>，不支持时明确报错。
+
+截至 2026-11-15，Python 3.9、3.10 已结束官方维护，最低兼容要求不代表推荐继续使用已停止维护的解释器。[Python 官方维护状态](https://devguide.python.org/versions/)
 
 ## 持久登记与目录
 
@@ -56,7 +58,25 @@ Set-Location -LiteralPath $task.path
 python $parallelScript --repo . guard --task $task.id --token $task.token
 ~~~
 
-guard 要求真正命令 cwd 在该 worktree 内。重启同任务先 guard；已暂停任务先 resume --workers-stopped。产品不能读取 skill 时使用 agent-prompts.md 的通用任务提示词。
+guard 要求真正命令 cwd 在该 worktree 内，且任务处于 working。重启同任务先 status，按实际状态接续；已暂停任务先 resume --workers-stopped，再重新获取 bundle。产品不能读取 skill 时使用 agent-prompts.md 的通用任务提示词。
+
+## 接入 Codex 原生 worktree
+
+Codex 原生 worktree 默认使用 detached HEAD，也可能带入原项目未提交的修改。本协议接入外部目录时要求：同一 Git 仓库、无其他写入者、目录干净、有独立且未分配的分支、HEAD 等于登记的 source.head。先核对该原生目录的 status、branch 和 HEAD；已登记时核对协议 status 中的 source.head，首次登记尚无 source 时核对原项目 HEAD。首次登记使用原项目作为 --repo。[Codex worktree 官方说明](https://learn.chatgpt.com/docs/environments/git-worktrees)
+
+确认目录属于本任务、无待保留改动、HEAD 符合基线且仅缺少分支后，可以在该原生目录创建独立分支，再接入。以下变量需替换为真实路径；不要在原项目切换分支：
+
+~~~powershell
+$nativeWorktree = 'C:/code/native-worktree'
+git -C $nativeWorktree switch -c codex/login-fix-1
+if ($LASTEXITCODE -ne 0) { throw '原生 worktree 分支创建失败，保留现场检查' }
+$entry = python $parallelScript --repo $projectPath enter --agent codex --task login-fix-1 --goal '修复登录过期提示' --scope src/login --worktree $nativeWorktree
+if ($LASTEXITCODE -ne 0) { throw '接入失败，保留目录及分支，查看实际错误' }
+~~~
+
+已有合适独立分支时不必另建。目录不干净或 HEAD 不符合时，保留其内容，由协议另建目录，或按原工具流程处理后再接入；不要用 reset、自动提交或删文件绕过条件。成功后使用返回的 task.path 和 bundle 开发，原生创建方式不会免除 guard、审查和候选验证。
+
+Codex 管理的目录可能由应用归档或自动清理；本协议的资源登记不会同步为 Codex 聊天状态，也不能阻止应用移除目录。需要继续接续时，先按客户端支持的方式保留关联聊天并核对自动清理设置，未完成前避免归档关联聊天。目录若已归档或移动，先由原工具恢复，再用 doctor 核对路径、分支和 HEAD；原生恢复快照不等于协议可以直接 resume。release 只释放本协议占用，目录归档须在成果保存、相关进程停止后另行处理。
 
 ## 接续包和 CLI 启动
 
@@ -68,7 +88,9 @@ $toolExecutable = 'C:/tools/your-agent/agent.exe'
 python $parallelScript --repo $projectPath launch --task $task.id --token $task.token -- $toolExecutable
 ~~~
 
-bundle 带入目标、路径、分支、基线、scope、认领、资源、原项目规则和统一脚本。接续码属于任务上下文，别贴到其他任务。必要的验收细节由任务执行者补齐。
+bundle 带入目标、路径、分支、基线、scope、认领、资源、原项目规则和统一脚本，并显示生成时的状态与下一步。JSON 增加 status、next_action、task_tree、candidate；cwd 仍是任务开发目录，candidate.path 是处理冲突及验证的候选目录，candidate.tree 才是 verify/publish 使用的候选 SHA。task_tree 仅在冻结交付阶段提供，其他状态为 null；没有当前候选时 candidate 为 null，候选尚未准备完成时 candidate.tree 为 null。
+
+只有 working 状态提示 guard 后开发；ready/conflict/prepared 按交付阶段继续，过渡状态先恢复，parked 先 resume 并重新获取 bundle，published/released 按释放或新任务指引处理。候选验证记录仍为 running/interrupted 时先核查进程；正常运行时等待完成，确认中断后停止残留进程并 recover，结束或恢复后重新获取接续包。包内状态是快照，执行前以最新 status 为准。接续码属于任务上下文，别贴到其他任务。必要的验收细节由任务执行者补齐。
 
 launch 设置真实 cwd、校验并注入任务环境、记录程序名/PID/创建时间/退出码。不通过 shell 拼接，也不自动猜测 CLI 提示参数或发送消息；当前工具如何接收任务提示以其本机入口为准。CLI 输出直接传递，结束后再输出包装结果 JSON，所以整段 stdout 不保证是单个 JSON。程序退出不自动释放资源，也不证明其所有子进程/服务已停止。
 

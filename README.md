@@ -6,6 +6,8 @@
 
 **第一次使用请阅读 [小白使用手册](.agents/skills/parallel-code-tasks/references/beginner-guide.md)**：从 Git/worktree 概念、环境准备和安装开始，提供 AI 提示词与手动操作两种路线，详细说明交付、暂停接续、出错恢复、成果备份和 worktree 清理。`release` 不删除目录；清理前必须确认成果保存，当前没有自动删除协议历史的命令。
 
+新手建议先看手册第 0 节操作路线，再按第 4～5 节完成安装和第一个任务；验证失败看第 9.9 节，清理前看第 11 节判断表。手册已按协议版本 4 说明候选验证、失败日志和恢复步骤。
+
 ## 工作方式
 
 ~~~text
@@ -34,7 +36,9 @@ flowchart LR
 
 ## 安装到你的项目
 
-需要 Git、Python 3.9+，只使用标准库，无第三方包。Git 须支持 `merge-tree --write-tree -z --merge-base=<tree>`，prepare 会在创建候选前实测能力；本机已验证 Git 2.45.1.windows.1。Windows 命令使用 PowerShell 7 的 `pwsh.exe`。当前行为验证在 Windows 完成，其他系统仍需实际验证。
+需要 Git 和 Python，只使用标准库，无第三方包。脚本最低兼容 Python 3.9，推荐使用仍受官方维护的 Python 3.13 或更新稳定版本。Git 须支持 `merge-tree --write-tree -z --merge-base=<tree>`，prepare 会在创建候选前实测能力；本机已验证 Git 2.45.1.windows.1。Windows 命令使用 PowerShell 7 的 `pwsh.exe`。当前行为验证使用 Windows / Python 3.13，其他 Python 版本与系统仍需实际验证。
+
+截至 2026-11-15，Python 3.9、3.10 均已结束官方维护；最低兼容版本不等于推荐安装版本。[Python 官方维护状态](https://devguide.python.org/versions/)
 
 先克隆本仓库到工具目录，再安装到**已有 Git 项目**。在 PowerShell 7 中：
 
@@ -81,7 +85,7 @@ $task | Select-Object id, path, branch, baseline_head, baseline_tree, token
 python $parallelScript --repo $projectPath bundle --task $task.id --token $task.token --format text
 ~~~
 
-在图形产品里打开 `$task.path`，将 bundle 生成的自包含提示词粘贴给开发会话。它包含实际目录、协议路径、目标、基线、scope、认领和资源。图形工具的环境需要按实际启动方式显式使用任务环境文件。
+在图形产品里打开 `$task.path`，将 bundle 生成的自包含提示词粘贴给开发会话。它包含实际目录、协议路径、目标、基线、scope、认领、资源，以及生成时的状态、下一步和当前候选信息。接续前先用 status 核对；暂停任务 resume 后重新获取 bundle，按实际恢复状态继续。图形工具的环境需要按实际启动方式显式使用任务环境文件。
 
 对于 CLI，包装命令会设置真实 cwd、注入任务环境、记录进程及退出码。替换为本机实际可执行入口，产品的提示参数由你或 AI 按本机使用方式添加：
 
@@ -108,6 +112,8 @@ guard → 开发与验证 → ready → 审查任务树
 ~~~
 
 publish 只把成果回填原目录暂存区，不生成 commit。资源继续保留直到 release；暂停任务可 resume 接续原目录，重新检查占用，不自动拉取其他任务成果。
+
+复用 Codex 原生 worktree 时，先核对独立分支、干净目录和登记基线。Codex 默认的 detached HEAD 不能直接接入；原生目录的应用归档和自动清理也独立于协议登记。具体接入步骤与目录保留要求见 [操作说明](.agents/skills/parallel-code-tasks/references/worktree.md#接入-codex-原生-worktree)。
 
 ### 候选合并与验证
 
@@ -144,7 +150,7 @@ if ($LASTEXITCODE -ne 0) { throw '候选验证失败，查看返回记录中的�
 - 两个候选同时准备：可并行；最终回填一次一个，后到的过期候选重新 prepare 和审查。
 - 进程崩溃：内核锁自动释放，锁文件保留。旧目录锁要 doctor 核实 owner，再 recover-lock，不按超时抢占。
 - 任务创建或集成中断：登记与成果保留，recover 按真实内容恢复；额外编辑时拒绝强制修复。
-- 工具关闭后继续：原任务 ID/token，在原目录 guard；暂停过的任务先 resume。
+- 工具关闭后继续：使用原任务 ID/token；working 状态在自己的任务 worktree 执行 guard，暂停过的任务先 resume，其他状态按对应交付步骤接续。
 
 ~~~powershell
 python $parallelScript --repo $projectPath status --format table
@@ -174,6 +180,8 @@ python $parallelScript --repo $projectPath events --limit 20
 | [TheAhmadOsman/parallel-agent-worktree-skill](https://github.com/TheAhmadOsman/parallel-agent-worktree-skill) | AI CLI 的工作目录隔离 |
 
 ## 验证记录
+
+2026-11-15 接续包更新验证：在 Windows / Python 3.13.14 / Git 2.45.1.windows.1 的临时 Git 仓库中，验证了七种实际任务阶段的接续、ready/prepared 暂停恢复、运行中验证的指引、真实冲突解决及交付，以及 detached worktree 创建独立分支后的接入。另以函数输入检查全部十一种任务状态和 interrupted 验证记录，未模拟真实进程崩溃。Skill 格式、Python 3.9 语法兼容、23 个本地文档链接和 64 段 PowerShell 示例的静态语法检查通过；未新增仓库测试文件，示例未逐条执行，真实客户端自动归档与清理仍需验收。
 
 协议版本 4 补充验证：在 Windows / Python 3.13 / Git 2.45.1.windows.1 的独立临时克隆中，19 组场景通过，包括重命名与并行修改、文本/删除/二进制冲突、目录重命名、候选环境、验证失败和超时、受管输入变化失效、过期候选拒绝、父终端协议变量隔离及任务锁并发。无索引冲突、验证中断记录和回填中断恢复包含受控故障注入，不代表已验证所有真实进程崩溃场景。Python 3.9 语法兼容、UTF-8/LF、本地文档链接及新手失败处理示例检查通过；未向仓库新增测试文件。
 
